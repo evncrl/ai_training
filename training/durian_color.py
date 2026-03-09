@@ -1,21 +1,19 @@
 """
-Durian Color Classification Script (EfficientNet-B0)
-
-- Dataset downloaded from Roboflow
-- Augmentations ALREADY applied in Roboflow
-- PyTorch uses resize + normalization ONLY
-- GPU enabled automatically if available
+Durian Color Classification (2 Classes)
+---------------------------------------
 
 Classes:
-- green
-- brown
-- yellow
+- brownish
+- greenish
+
+Dataset:
+datasets/durian_color/
 
 Run:
     python durian_color.py
 """
 
-import os
+import json
 from pathlib import Path
 import torch
 from torch import nn, optim
@@ -23,56 +21,27 @@ from torch.utils.data import DataLoader
 from torchvision import transforms
 from torchvision.datasets import ImageFolder
 import timm
-from roboflow import Roboflow
-from dotenv import load_dotenv
 
-# ==================== CONFIG ====================
+# ================= CONFIG =================
 
-load_dotenv(Path(__file__).parent / ".env")
-
-ROBOFLOW_API_KEY = os.getenv("ROBOFLOW_API_KEY")
-ROBOFLOW_WORKSPACE = os.getenv("ROBOFLOW_WORKSPACE", "towppys-nest")
-ROBOFLOW_PROJECT = os.getenv("ROBOFLOW_PROJECT", "duriancolor")
-ROBOFLOW_VERSION = int(os.getenv("ROBOFLOW_VERSION", "1"))
-
-EPOCHS = 30
-BATCH_SIZE = 32              # 🔥 Bigger batch for B0
-IMAGE_SIZE = 224             # ✅ EfficientNet-B0 default
+EPOCHS = 25
+BATCH_SIZE = 32
+IMAGE_SIZE = 224
 LEARNING_RATE = 1e-4
+PATIENCE = 5
 
 BASE_DIR = Path(__file__).parent.parent
-DATASET_DIR = BASE_DIR / "datasets" / "roboflow_color"
+DATASET_DIR = BASE_DIR / "datasets" / "durian_color"
 MODELS_DIR = BASE_DIR / "models"
-MODELS_DIR.mkdir(parents=True, exist_ok=True)
+MODELS_DIR.mkdir(exist_ok=True)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-print("🖥️ Using device:", DEVICE)
-if torch.cuda.is_available():
-    print("🚀 GPU:", torch.cuda.get_device_name(0))
+print("🖥 Using device:", DEVICE)
 
-# ==================== DOWNLOAD DATASET ====================
+# ================= DATA =================
 
-def download_dataset():
-    print("📥 Downloading dataset from Roboflow...")
-    if not ROBOFLOW_API_KEY:
-        raise ValueError("ROBOFLOW_API_KEY not found")
-
-    rf = Roboflow(api_key=ROBOFLOW_API_KEY)
-    project = rf.workspace(ROBOFLOW_WORKSPACE).project(ROBOFLOW_PROJECT)
-    project.version(ROBOFLOW_VERSION).download(
-        "folder",
-        location=str(DATASET_DIR)
-    )
-
-    print(f"✅ Dataset ready at: {DATASET_DIR}")
-    return DATASET_DIR
-
-# ==================== DATA LOADERS ====================
-
-def get_loaders(dataset_path: Path):
-    train_dir = dataset_path / "train"
-    val_dir   = dataset_path / "valid"
+def get_loaders():
 
     transform = transforms.Compose([
         transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)),
@@ -83,56 +52,44 @@ def get_loaders(dataset_path: Path):
         )
     ])
 
-    train_dataset = ImageFolder(train_dir, transform=transform)
-    val_dataset   = ImageFolder(val_dir, transform=transform)
+    train_dataset = ImageFolder(DATASET_DIR / "train", transform=transform)
+    val_dataset   = ImageFolder(DATASET_DIR / "valid", transform=transform)
+    test_dataset  = ImageFolder(DATASET_DIR / "test", transform=transform)
 
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=True,
-        num_workers=4,
-        pin_memory=True
-    )
+    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True)
+    val_loader   = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False)
+    test_loader  = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False)
 
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        num_workers=4,
-        pin_memory=True
-    )
+    return train_loader, val_loader, test_loader, train_dataset.classes
 
-    return train_loader, val_loader, train_dataset.classes
+# ================= MODEL =================
 
-# ==================== MODEL ====================
-
-def build_model(num_classes: int):
-    model = timm.create_model(
-        "efficientnet_b0",
-        pretrained=True
-    )
-    model.classifier = nn.Linear(
-        model.classifier.in_features,
-        num_classes
-    )
+def build_model(num_classes):
+    model = timm.create_model("efficientnet_b0", pretrained=True)
+    model.classifier = nn.Linear(model.classifier.in_features, num_classes)
     return model.to(DEVICE)
 
-# ==================== TRAINING ====================
+# ================= TRAIN =================
 
-def train_model(model, train_loader, val_loader):
+def train_model(model, train_loader, val_loader, classes):
+
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.AdamW(model.parameters(), lr=LEARNING_RATE)
 
     best_val_acc = 0.0
-    best_model_path = MODELS_DIR / "durian_color_b0_best.pth"
+    patience_counter = 0
+
+    best_model_path = MODELS_DIR / "durian_color_binary_best.pth"
 
     for epoch in range(EPOCHS):
+
+        # ----- TRAIN -----
         model.train()
         running_loss = 0.0
 
         for images, labels in train_loader:
-            images = images.to(DEVICE, non_blocking=True)
-            labels = labels.to(DEVICE, non_blocking=True)
+            images = images.to(DEVICE)
+            labels = labels.to(DEVICE)
 
             optimizer.zero_grad()
             outputs = model(images)
@@ -144,18 +101,18 @@ def train_model(model, train_loader, val_loader):
 
         train_loss = running_loss / len(train_loader.dataset)
 
-        # ---------- Validation ----------
+        # ----- VALIDATION -----
         model.eval()
         correct = 0
         total = 0
 
         with torch.no_grad():
             for images, labels in val_loader:
-                images = images.to(DEVICE, non_blocking=True)
-                labels = labels.to(DEVICE, non_blocking=True)
+                images = images.to(DEVICE)
+                labels = labels.to(DEVICE)
 
                 outputs = model(images)
-                preds = outputs.argmax(dim=1)
+                preds = outputs.argmax(1)
 
                 correct += (preds == labels).sum().item()
                 total += labels.size(0)
@@ -168,24 +125,65 @@ def train_model(model, train_loader, val_loader):
             f"Val Acc: {val_acc:.4f}"
         )
 
+        # ----- SAVE BEST -----
         if val_acc > best_val_acc:
             best_val_acc = val_acc
+            patience_counter = 0
+
             torch.save(model.state_dict(), best_model_path)
 
-    print("\n✅ Training finished")
-    print(f"🏆 Best Val Accuracy: {best_val_acc:.4f}")
-    print(f"💾 Model saved at: {best_model_path}")
+            # Save class names
+            with open(MODELS_DIR / "durian_color_binary_classes.json", "w") as f:
+                json.dump(classes, f)
 
-# ==================== MAIN ====================
+            print("💾 Best model saved")
+
+        else:
+            patience_counter += 1
+
+        # ----- EARLY STOP -----
+        if patience_counter >= PATIENCE:
+            print("⛔ Early stopping triggered")
+            break
+
+    print("\n🏆 Best Validation Accuracy:", round(best_val_acc, 4))
+
+# ================= TEST =================
+
+def test_model(model, test_loader):
+
+    model.eval()
+    correct = 0
+    total = 0
+
+    with torch.no_grad():
+        for images, labels in test_loader:
+            images = images.to(DEVICE)
+            labels = labels.to(DEVICE)
+
+            outputs = model(images)
+            preds = outputs.argmax(1)
+
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+
+    print("🧪 Test Accuracy:", round(correct / total, 4))
+
+# ================= MAIN =================
 
 def main():
-    dataset_path = download_dataset()
-    train_loader, val_loader, classes = get_loaders(dataset_path)
 
-    print("📂 Classes:", classes)
+    train_loader, val_loader, test_loader, classes = get_loaders()
+
+    print("📂 Classes detected:", classes)
+    # Should print: ['brownish', 'greenish']
 
     model = build_model(len(classes))
-    train_model(model, train_loader, val_loader)
+
+    train_model(model, train_loader, val_loader, classes)
+
+    model.load_state_dict(torch.load(MODELS_DIR / "durian_color_binary_best.pth"))
+    test_model(model, test_loader)
 
 if __name__ == "__main__":
     main()

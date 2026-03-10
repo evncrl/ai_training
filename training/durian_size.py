@@ -1,13 +1,7 @@
 """
 Durian Size Classification (Large / Medium / Small)
 Using EfficientNet-B0
------------------------------------------------
-
-Dataset:
-datasets/durian_size/
-
-Run:
-    py training/durian_size.py
+Updated with Training Visualization for Results & Discussion
 """
 
 import json
@@ -18,6 +12,7 @@ from torch.utils.data import DataLoader
 from torchvision import transforms
 from torchvision.datasets import ImageFolder
 import timm
+import matplotlib.pyplot as plt  # ✅ Idinagdag para sa graph generation
 
 # ================= CONFIG =================
 
@@ -78,6 +73,12 @@ def train_model(model, train_loader, val_loader, classes):
     best_val_acc = 0.0
     patience_counter = 0
 
+    # ✅ Dictionary para i-record ang performance bawat epoch
+    history = {
+        'train_loss': [],
+        'val_acc': []
+    }
+
     model_path = MODELS_DIR / "durian_size_best.pth"
     classes_path = MODELS_DIR / "durian_size_classes.json"
 
@@ -119,6 +120,10 @@ def train_model(model, train_loader, val_loader, classes):
 
         val_acc = correct / total
 
+        # ✅ I-store ang metrics bawat epoch
+        history['train_loss'].append(train_loss)
+        history['val_acc'].append(val_acc)
+
         print(
             f"Epoch [{epoch+1}/{EPOCHS}] "
             f"Train Loss: {train_loss:.4f} | "
@@ -146,6 +151,39 @@ def train_model(model, train_loader, val_loader, classes):
             break
 
     print("\n🏆 Best Validation Accuracy:", round(best_val_acc, 4))
+    return history  # ✅ I-return ang history para sa plotting
+
+# ✅ BAGONG FUNCTION PARA SA GRAPH GENERATION
+def plot_results(history):
+    epochs = range(1, len(history['train_loss']) + 1)
+    
+    plt.figure(figsize=(12, 5))
+
+    # Plot 1: Training Loss
+    plt.subplot(1, 2, 1)
+    plt.plot(epochs, history['train_loss'], 'r-o', label='Training Loss')
+    plt.title('Size Training Loss per Epoch')
+    plt.xlabel('Epochs')
+    plt.ylabel('Loss')
+    plt.grid(True)
+    plt.legend()
+
+    # Plot 2: Validation Accuracy
+    plt.subplot(1, 2, 2)
+    plt.plot(epochs, history['val_acc'], 'b-o', label='Validation Accuracy')
+    plt.title('Size Validation Accuracy per Epoch')
+    plt.xlabel('Epochs')
+    plt.ylabel('Accuracy (%)')
+    plt.grid(True)
+    plt.legend()
+
+    plt.tight_layout()
+    
+    # ✅ I-save bilang image para sa five-pager niyo
+    graph_path = MODELS_DIR / "size_training_results.png"
+    plt.savefig(graph_path)
+    print(f"\n📊 Performance Graph saved at: {graph_path}")
+    plt.show()
 
 # ================= TEST =================
 
@@ -179,7 +217,11 @@ def main():
 
     model = build_model(len(classes))
 
-    train_model(model, train_loader, val_loader, classes)
+    # ✅ Record history during training
+    history = train_model(model, train_loader, val_loader, classes)
+    
+    # ✅ I-generate ang visual reports
+    plot_results(history)
 
     model.load_state_dict(torch.load(MODELS_DIR / "durian_size_best.pth"))
     test_model(model, test_loader)

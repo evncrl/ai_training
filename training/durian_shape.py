@@ -1,6 +1,7 @@
 """
 Durian Shape Classification (EfficientNet-B3)
 Local dataset only (no Roboflow download)
+Updated with Training Visualization for Results & Discussion
 """
 
 import torch
@@ -10,6 +11,8 @@ from torchvision import transforms
 from torchvision.datasets import ImageFolder
 from pathlib import Path
 import timm
+import matplotlib.pyplot as plt  # ✅ Idinagdag para sa graph generation
+import json
 
 # ================= CONFIG =================
 
@@ -73,11 +76,18 @@ def build_model(num_classes):
 
 # ================= TRAIN =================
 
-def train_model(model, train_loader, val_loader):
+def train_model(model, train_loader, val_loader, classes):
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.AdamW(model.parameters(), lr=LEARNING_RATE)
 
     best_val_acc = 0.0
+    
+    # ✅ Dictionary para i-record ang performance bawat epoch
+    history = {
+        'train_loss': [],
+        'val_acc': []
+    }
+
     best_model_path = MODELS_DIR / "durian_shape_best.pth"
 
     for epoch in range(EPOCHS):
@@ -85,8 +95,7 @@ def train_model(model, train_loader, val_loader):
         running_loss = 0.0
 
         for imgs, labels in train_loader:
-            imgs = imgs.to(DEVICE)
-            labels = labels.to(DEVICE)
+            imgs, labels = imgs.to(DEVICE), labels.to(DEVICE)
 
             optimizer.zero_grad()
             outputs = model(imgs)
@@ -100,21 +109,21 @@ def train_model(model, train_loader, val_loader):
 
         # VALIDATION
         model.eval()
-        correct = 0
-        total = 0
+        correct, total = 0, 0
 
         with torch.no_grad():
             for imgs, labels in val_loader:
-                imgs = imgs.to(DEVICE)
-                labels = labels.to(DEVICE)
-
+                imgs, labels = imgs.to(DEVICE), labels.to(DEVICE)
                 outputs = model(imgs)
                 preds = outputs.argmax(dim=1)
-
                 correct += (preds == labels).sum().item()
                 total += labels.size(0)
 
         val_acc = correct / total
+
+        # ✅ I-store ang metrics bawat epoch
+        history['train_loss'].append(train_loss)
+        history['val_acc'].append(val_acc)
 
         print(
             f"Epoch {epoch+1}/{EPOCHS} | "
@@ -128,24 +137,51 @@ def train_model(model, train_loader, val_loader):
             print("💾 Best model saved")
 
     print(f"\n🏆 Best validation accuracy: {best_val_acc:.4f}")
-    print(f"Model saved to {best_model_path}")
-    return best_model_path
+    return history  # ✅ I-return ang history para sa plotting
+
+# ✅ BAGONG FUNCTION PARA SA GRAPH GENERATION
+def plot_results(history):
+    epochs = range(1, len(history['train_loss']) + 1)
+    
+    plt.figure(figsize=(12, 5))
+
+    # Plot 1: Training Loss
+    plt.subplot(1, 2, 1)
+    plt.plot(epochs, history['train_loss'], 'r-o', label='Training Loss')
+    plt.title('Shape Training Loss per Epoch')
+    plt.xlabel('Epochs')
+    plt.ylabel('Loss')
+    plt.grid(True)
+    plt.legend()
+
+    # Plot 2: Validation Accuracy
+    plt.subplot(1, 2, 2)
+    plt.plot(epochs, history['val_acc'], 'b-o', label='Validation Accuracy')
+    plt.title('Shape Validation Accuracy per Epoch')
+    plt.xlabel('Epochs')
+    plt.ylabel('Accuracy (%)')
+    plt.grid(True)
+    plt.legend()
+
+    plt.tight_layout()
+    
+    # ✅ I-save bilang image para sa five-pager niyo
+    graph_path = MODELS_DIR / "shape_training_results.png"
+    plt.savefig(graph_path)
+    print(f"\n📊 Performance Graph saved at: {graph_path}")
+    plt.show()
 
 # ================= TEST =================
 
 def test_inference(model, classes, test_loader):
     model.eval()
-    correct = 0
-    total = 0
+    correct, total = 0, 0
 
     with torch.no_grad():
         for imgs, labels in test_loader:
-            imgs = imgs.to(DEVICE)
-            labels = labels.to(DEVICE)
-
+            imgs, labels = imgs.to(DEVICE), labels.to(DEVICE)
             outputs = model(imgs)
             preds = outputs.argmax(dim=1)
-
             correct += (preds == labels).sum().item()
             total += labels.size(0)
 
@@ -158,7 +194,12 @@ def main():
     print("📂 Classes:", classes)
 
     model = build_model(len(classes))
-    train_model(model, train_loader, val_loader)
+    
+    # ✅ Kunin ang history habang nag-te-train
+    history = train_model(model, train_loader, val_loader, classes)
+    
+    # ✅ I-generate ang visual reports
+    plot_results(history)
 
     # Load best model and test
     model.load_state_dict(torch.load(MODELS_DIR / "durian_shape_best.pth"))

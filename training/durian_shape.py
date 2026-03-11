@@ -1,7 +1,7 @@
 """
 Durian Shape Classification (EfficientNet-B3)
 Local dataset only (no Roboflow download)
-Updated with Training Visualization for Results & Discussion
+Updated with Training Visualization and Confusion Matrix
 """
 
 import torch
@@ -11,8 +11,11 @@ from torchvision import transforms
 from torchvision.datasets import ImageFolder
 from pathlib import Path
 import timm
-import matplotlib.pyplot as plt  # ✅ Idinagdag para sa graph generation
+import matplotlib.pyplot as plt
 import json
+import numpy as np
+# ✅ Idinagdag para sa Confusion Matrix calculation
+from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 
 # ================= CONFIG =================
 
@@ -82,7 +85,6 @@ def train_model(model, train_loader, val_loader, classes):
 
     best_val_acc = 0.0
     
-    # ✅ Dictionary para i-record ang performance bawat epoch
     history = {
         'train_loss': [],
         'val_acc': []
@@ -120,8 +122,6 @@ def train_model(model, train_loader, val_loader, classes):
                 total += labels.size(0)
 
         val_acc = correct / total
-
-        # ✅ I-store ang metrics bawat epoch
         history['train_loss'].append(train_loss)
         history['val_acc'].append(val_acc)
 
@@ -137,15 +137,14 @@ def train_model(model, train_loader, val_loader, classes):
             print("💾 Best model saved")
 
     print(f"\n🏆 Best validation accuracy: {best_val_acc:.4f}")
-    return history  # ✅ I-return ang history para sa plotting
+    return history
 
-# ✅ BAGONG FUNCTION PARA SA GRAPH GENERATION
+# ================= VISUALIZATION =================
+
 def plot_results(history):
     epochs = range(1, len(history['train_loss']) + 1)
-    
     plt.figure(figsize=(12, 5))
 
-    # Plot 1: Training Loss
     plt.subplot(1, 2, 1)
     plt.plot(epochs, history['train_loss'], 'r-o', label='Training Loss')
     plt.title('Shape Training Loss per Epoch')
@@ -154,7 +153,6 @@ def plot_results(history):
     plt.grid(True)
     plt.legend()
 
-    # Plot 2: Validation Accuracy
     plt.subplot(1, 2, 2)
     plt.plot(epochs, history['val_acc'], 'b-o', label='Validation Accuracy')
     plt.title('Shape Validation Accuracy per Epoch')
@@ -164,11 +162,26 @@ def plot_results(history):
     plt.legend()
 
     plt.tight_layout()
-    
-    # ✅ I-save bilang image para sa five-pager niyo
     graph_path = MODELS_DIR / "shape_training_results.png"
     plt.savefig(graph_path)
     print(f"\n📊 Performance Graph saved at: {graph_path}")
+    plt.show()
+
+# ✅ BAGONG FUNCTION PARA SA CONFUSION MATRIX
+def generate_confusion_matrix(all_labels, all_preds, classes):
+    cm = confusion_matrix(all_labels, all_preds)
+    
+    plt.figure(figsize=(8, 6))
+    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=classes)
+    disp.plot(cmap=plt.cm.Blues, values_format='d')
+    
+    plt.title('Durian Shape Model Confusion Matrix (Test)')
+    plt.xticks(rotation=45)
+    plt.tight_layout()
+    
+    cm_path = MODELS_DIR / "shape_confusion_matrix.png"
+    plt.savefig(cm_path)
+    print(f"📉 Shape Confusion Matrix saved at: {cm_path}")
     plt.show()
 
 # ================= TEST =================
@@ -176,16 +189,26 @@ def plot_results(history):
 def test_inference(model, classes, test_loader):
     model.eval()
     correct, total = 0, 0
+    
+    all_preds = []
+    all_labels = []
 
     with torch.no_grad():
         for imgs, labels in test_loader:
             imgs, labels = imgs.to(DEVICE), labels.to(DEVICE)
             outputs = model(imgs)
             preds = outputs.argmax(dim=1)
+            
             correct += (preds == labels).sum().item()
             total += labels.size(0)
+            
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.cpu().numpy())
 
     print(f"🧪 Test Accuracy: {correct / total:.4f}")
+    
+    # ✅ Generate the matrix
+    generate_confusion_matrix(all_labels, all_preds, classes)
 
 # ================= MAIN =================
 
@@ -195,15 +218,19 @@ def main():
 
     model = build_model(len(classes))
     
-    # ✅ Kunin ang history habang nag-te-train
+    # Record history
     history = train_model(model, train_loader, val_loader, classes)
     
-    # ✅ I-generate ang visual reports
+    # Plot training graphs
     plot_results(history)
 
-    # Load best model and test
-    model.load_state_dict(torch.load(MODELS_DIR / "durian_shape_best.pth"))
-    test_inference(model, classes, test_loader)
+    # Load and test
+    best_path = MODELS_DIR / "durian_shape_best.pth"
+    if best_path.exists():
+        model.load_state_dict(torch.load(best_path))
+        test_inference(model, classes, test_loader)
+    else:
+        print("❌ Error: Best model file not found.")
 
 if __name__ == "__main__":
     main()

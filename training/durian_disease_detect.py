@@ -2,10 +2,13 @@ import os
 import csv
 import yaml
 import shutil
+import numpy as np
 from pathlib import Path
 from ultralytics import YOLO, settings
 from datetime import datetime
-import matplotlib.pyplot as plt # ✅ Para sa custom graph format
+import matplotlib.pyplot as plt
+# ✅ Idinagdag para sa Confusion Matrix calculation
+from sklearn.metrics import ConfusionMatrixDisplay
 
 # ==================== CONFIGURATION ====================
 DATASET_DIR = Path(r"C:\Users\Elaine\Desktop\SYSTEMS\AI-TRAINING\datasets\durian_disease_yolo2")
@@ -25,7 +28,6 @@ def fix_yaml_paths(yaml_path):
         with open(yaml_path, 'r') as f:
             config = yaml.safe_load(f)
         
-        # Burahin ang conflict 'path' key at gamitin ang direct paths
         if 'path' in config: del config['path']
         
         config['train'] = str((DATASET_DIR / "train" / "images").absolute()).replace("\\", "/")
@@ -36,7 +38,44 @@ def fix_yaml_paths(yaml_path):
             yaml.dump(config, f, default_flow_style=False)
         print("🔧 data.yaml paths updated to absolute mapping.")
 
-# ✅ BAGONG FUNCTION: Gaya ng format sa durian_color.py
+# ✅ BAGONG FUNCTION: Confusion Matrix Generator (Strict Format Sync)
+def generate_confusion_matrix(model, yaml_path):
+    """Extracts matrix from YOLO validation and plots in 'Blues' format"""
+    print("\n📊 Generating custom Confusion Matrix...")
+    
+    # ✅ FIX: Idinagdag ang 'conf=0.1' para lumabas ang detections kahit mababa ang accuracy
+    results = model.val(
+        data=str(yaml_path.resolve()), 
+        split='test', 
+        plots=False, 
+        conf=0.1, 
+        iou=0.5
+    )
+    
+    # YOLO confusion matrix includes 'background' class as the last index
+    cm_array = results.confusion_matrix.matrix
+    
+    if np.sum(cm_array) == 0:
+        print("⚠️ Warning: Confusion Matrix is still zero. Check if your /test folder has images and labels.")
+    
+    names = list(model.names.values())
+    display_labels = names + ['background']
+    
+    plt.figure(figsize=(10, 8))
+    disp = ConfusionMatrixDisplay(confusion_matrix=cm_array, display_labels=display_labels)
+    
+    # Format sync with durian_color.py (Blues colormap)
+    disp.plot(cmap=plt.cm.Blues, values_format='.2f') 
+    
+    plt.title('Durian Disease Model Confusion Matrix (Test)')
+    plt.xticks(rotation=45)
+    plt.tight_layout()
+    
+    cm_path = MODELS_DIR / "disease_confusion_matrix.png"
+    plt.savefig(cm_path)
+    print(f"📉 Disease Confusion Matrix saved at: {cm_path}")
+    plt.show()
+
 def plot_results(run_name):
     """Binabasa ang YOLO results.csv at ginagawa ang 1x2 graph format"""
     csv_path = RUNS_DIR / run_name / "results.csv"
@@ -49,52 +88,45 @@ def plot_results(run_name):
     with open(csv_path, mode='r') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            # Nililinis ang spaces sa headers ni YOLO
             row = {k.strip(): v.strip() for k, v in row.items()}
             epochs.append(int(row['epoch']))
-            # Pinagsama ang Box at Class loss para sa 'Training Loss'
-            loss = float(row['train/box_loss']) + float(row['train/cls_loss'])
+            # Combined Loss including DFL (Distribution Focal Loss)
+            loss = float(row['train/box_loss']) + float(row['train/cls_loss']) + float(row['train/dfl_loss'])
             train_loss.append(loss)
-            # mAP50 ang standard 'Accuracy' para sa detection
             val_map50.append(float(row['metrics/mAP50(B)']))
 
-    # 📊 Graph Construction (Format strictly from durian_color.py)
     plt.figure(figsize=(12, 5))
 
-    # Plot 1: Training Loss
     plt.subplot(1, 2, 1)
     plt.plot(epochs, train_loss, 'r-o', label='Training Loss')
-    plt.title('Training Loss per Epoch')
+    plt.title('Disease Training Loss per Epoch')
     plt.xlabel('Epochs')
     plt.ylabel('Loss')
     plt.grid(True)
     plt.legend()
 
-    # Plot 2: Validation Accuracy (mAP50)
     plt.subplot(1, 2, 2)
-    plt.plot(epochs, val_map50, 'b-o', label='Validation Accuracy')
-    plt.title('Validation Accuracy per Epoch')
+    plt.plot(epochs, val_map50, 'b-o', label='Validation Accuracy (mAP50)')
+    plt.title('Disease mAP50 per Epoch')
     plt.xlabel('Epochs')
-    plt.ylabel('Accuracy (%)')
+    plt.ylabel('mAP50 (0-1)')
     plt.grid(True)
     plt.legend()
 
     plt.tight_layout()
-    
-    # Save image para sa five-pager niyo
     graph_path = MODELS_DIR / "disease_training_results.png"
     plt.savefig(graph_path)
     print(f"\n📊 Performance Graph saved at: {graph_path}")
     plt.show()
 
 def train_model(yaml_path):
-    print("\n" + "="*50 + "\n🚀 STARTING TRAINING ON RTX 2050\n" + "="*50)
+    print("\n" + "="*50 + "\n🚀 STARTING DISEASE TRAINING (YOLOv8)\n" + "="*50)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     
-    # Fix paths bago mag-train
     fix_yaml_paths(yaml_path)
-    settings.reset() # Iwas sa double-slash error
+    settings.reset() 
 
+    # Load base model
     model = YOLO("yolov8n.pt") 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"durian_disease_final_{timestamp}"
@@ -113,25 +145,28 @@ def train_model(yaml_path):
         plots=True       
     )
     
-    # ✅ Generate the custom graph right after training
+    # ✅ 1. Custom Accuracy/Loss Plot
     plot_results(run_name)
+    
+    # ✅ 2. Custom Confusion Matrix (Sync with others)
+    generate_confusion_matrix(model, yaml_path)
 
     # Copy best weights
     best_weights = RUNS_DIR / run_name / "weights" / "best.pt"
     if best_weights.exists():
         final_dest = MODELS_DIR / "durian_disease_v8_best.pt"
         shutil.copy(best_weights, final_dest)
-        print(f"⭐ Success! Model saved to: {final_dest}")
+        print(f"⭐ Success! Best Weights saved to: {final_dest}")
 
 def main():
     print(f"🌿 Durian Disease Pipeline Started at: {datetime.now()}")
     
-    # Hanapin ang YAML file
+    # Hanapin ang YAML file sa datasets folder
     yaml_files = list(DATASET_DIR.rglob("data.yaml"))
     if yaml_files:
         train_model(yaml_files[0])
     else:
-        print("❌ Error: Can't find data.yaml")
+        print(f"❌ Error: Can't find data.yaml in {DATASET_DIR}")
 
 if __name__ == "__main__":
     main()

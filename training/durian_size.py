@@ -1,7 +1,7 @@
 """
 Durian Size Classification (Large / Medium / Small)
 Using EfficientNet-B0
-Updated with Training Visualization for Results & Discussion
+Updated with Training Visualization and Confusion Matrix
 """
 
 import json
@@ -12,7 +12,10 @@ from torch.utils.data import DataLoader
 from torchvision import transforms
 from torchvision.datasets import ImageFolder
 import timm
-import matplotlib.pyplot as plt  # ✅ Idinagdag para sa graph generation
+import matplotlib.pyplot as plt
+import numpy as np
+# ✅ Idinagdag para sa Confusion Matrix calculation
+from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 
 # ================= CONFIG =================
 
@@ -36,7 +39,6 @@ if torch.cuda.is_available():
 # ================= DATA =================
 
 def get_loaders():
-
     transform = transforms.Compose([
         transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)),
         transforms.ToTensor(),
@@ -66,14 +68,12 @@ def build_model(num_classes):
 # ================= TRAIN =================
 
 def train_model(model, train_loader, val_loader, classes):
-
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.AdamW(model.parameters(), lr=LEARNING_RATE)
 
     best_val_acc = 0.0
     patience_counter = 0
 
-    # ✅ Dictionary para i-record ang performance bawat epoch
     history = {
         'train_loss': [],
         'val_acc': []
@@ -83,14 +83,12 @@ def train_model(model, train_loader, val_loader, classes):
     classes_path = MODELS_DIR / "durian_size_classes.json"
 
     for epoch in range(EPOCHS):
-
         # ---- TRAIN ----
         model.train()
         running_loss = 0.0
 
         for images, labels in train_loader:
-            images = images.to(DEVICE)
-            labels = labels.to(DEVICE)
+            images, labels = images.to(DEVICE), labels.to(DEVICE)
 
             optimizer.zero_grad()
             outputs = model(images)
@@ -104,62 +102,45 @@ def train_model(model, train_loader, val_loader, classes):
 
         # ---- VALIDATION ----
         model.eval()
-        correct = 0
-        total = 0
+        correct, total = 0, 0
 
         with torch.no_grad():
             for images, labels in val_loader:
-                images = images.to(DEVICE)
-                labels = labels.to(DEVICE)
-
+                images, labels = images.to(DEVICE), labels.to(DEVICE)
                 outputs = model(images)
                 preds = outputs.argmax(1)
-
                 correct += (preds == labels).sum().item()
                 total += labels.size(0)
 
         val_acc = correct / total
-
-        # ✅ I-store ang metrics bawat epoch
         history['train_loss'].append(train_loss)
         history['val_acc'].append(val_acc)
 
-        print(
-            f"Epoch [{epoch+1}/{EPOCHS}] "
-            f"Train Loss: {train_loss:.4f} | "
-            f"Val Acc: {val_acc:.4f}"
-        )
+        print(f"Epoch [{epoch+1}/{EPOCHS}] Train Loss: {train_loss:.4f} | Val Acc: {val_acc:.4f}")
 
-        # ---- SAVE BEST ----
         if val_acc > best_val_acc:
             best_val_acc = val_acc
             patience_counter = 0
-
             torch.save(model.state_dict(), model_path)
-
             with open(classes_path, "w") as f:
                 json.dump(classes, f)
-
             print("💾 Best model saved")
-
         else:
             patience_counter += 1
 
-        # ---- EARLY STOP ----
         if patience_counter >= PATIENCE:
             print("⛔ Early stopping triggered")
             break
 
     print("\n🏆 Best Validation Accuracy:", round(best_val_acc, 4))
-    return history  # ✅ I-return ang history para sa plotting
+    return history
 
-# ✅ BAGONG FUNCTION PARA SA GRAPH GENERATION
+# ================= VISUALIZATION =================
+
 def plot_results(history):
     epochs = range(1, len(history['train_loss']) + 1)
-    
     plt.figure(figsize=(12, 5))
 
-    # Plot 1: Training Loss
     plt.subplot(1, 2, 1)
     plt.plot(epochs, history['train_loss'], 'r-o', label='Training Loss')
     plt.title('Size Training Loss per Epoch')
@@ -168,7 +149,6 @@ def plot_results(history):
     plt.grid(True)
     plt.legend()
 
-    # Plot 2: Validation Accuracy
     plt.subplot(1, 2, 2)
     plt.plot(epochs, history['val_acc'], 'b-o', label='Validation Accuracy')
     plt.title('Size Validation Accuracy per Epoch')
@@ -178,53 +158,75 @@ def plot_results(history):
     plt.legend()
 
     plt.tight_layout()
-    
-    # ✅ I-save bilang image para sa five-pager niyo
     graph_path = MODELS_DIR / "size_training_results.png"
     plt.savefig(graph_path)
     print(f"\n📊 Performance Graph saved at: {graph_path}")
     plt.show()
 
+# ✅ BAGONG FUNCTION PARA SA CONFUSION MATRIX (SAME FORMAT)
+def generate_confusion_matrix(all_labels, all_preds, classes):
+    cm = confusion_matrix(all_labels, all_preds)
+    
+    plt.figure(figsize=(8, 6))
+    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=classes)
+    disp.plot(cmap=plt.cm.Blues, values_format='d')
+    
+    plt.title('Durian Size Model Confusion Matrix (Test)')
+    plt.xticks(rotation=45)
+    plt.tight_layout()
+    
+    cm_path = MODELS_DIR / "size_confusion_matrix.png"
+    plt.savefig(cm_path)
+    print(f"📉 Size Confusion Matrix saved at: {cm_path}")
+    plt.show()
+
 # ================= TEST =================
 
-def test_model(model, test_loader):
-
+def test_model(model, test_loader, classes):
     model.eval()
-    correct = 0
-    total = 0
+    correct, total = 0, 0
+    
+    all_preds = []
+    all_labels = []
 
     with torch.no_grad():
         for images, labels in test_loader:
-            images = images.to(DEVICE)
-            labels = labels.to(DEVICE)
-
+            images, labels = images.to(DEVICE), labels.to(DEVICE)
             outputs = model(images)
             preds = outputs.argmax(1)
-
+            
             correct += (preds == labels).sum().item()
             total += labels.size(0)
+            
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.cpu().numpy())
 
     print("🧪 Test Accuracy:", round(correct / total, 4))
+    
+    # ✅ Generate the matrix
+    generate_confusion_matrix(all_labels, all_preds, classes)
 
 # ================= MAIN =================
 
 def main():
-
     train_loader, val_loader, test_loader, classes = get_loaders()
-
     print("📂 Classes detected:", classes)
-    # Should print: ['large', 'medium', 'small']
 
     model = build_model(len(classes))
-
-    # ✅ Record history during training
+    
+    # Record history during training
     history = train_model(model, train_loader, val_loader, classes)
     
-    # ✅ I-generate ang visual reports
+    # Generate visual reports
     plot_results(history)
 
-    model.load_state_dict(torch.load(MODELS_DIR / "durian_size_best.pth"))
-    test_model(model, test_loader)
+    # Load best model and perform final test
+    best_path = MODELS_DIR / "durian_size_best.pth"
+    if best_path.exists():
+        model.load_state_dict(torch.load(best_path))
+        test_model(model, test_loader, classes)
+    else:
+        print("❌ Error: Best model file not found for testing.")
 
 if __name__ == "__main__":
     main()

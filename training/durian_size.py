@@ -1,7 +1,7 @@
 """
 Durian Size Classification (Large / Medium / Small)
 Using EfficientNet-B0
-Updated with Training Visualization and Confusion Matrix
+Updated with Full Train vs Val Visualization (Loss & Accuracy)
 """
 
 import json
@@ -14,7 +14,6 @@ from torchvision.datasets import ImageFolder
 import timm
 import matplotlib.pyplot as plt
 import numpy as np
-# ✅ Idinagdag para sa Confusion Matrix calculation
 from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 
 # ================= CONFIG =================
@@ -74,8 +73,11 @@ def train_model(model, train_loader, val_loader, classes):
     best_val_acc = 0.0
     patience_counter = 0
 
+    # ✅ In-update ang history para sa 4 main metrics
     history = {
         'train_loss': [],
+        'val_loss': [],
+        'train_acc': [],
         'val_acc': []
     }
 
@@ -83,9 +85,11 @@ def train_model(model, train_loader, val_loader, classes):
     classes_path = MODELS_DIR / "durian_size_classes.json"
 
     for epoch in range(EPOCHS):
-        # ---- TRAIN ----
+        # ---- TRAIN PHASE ----
         model.train()
         running_loss = 0.0
+        train_correct = 0
+        train_total = 0
 
         for images, labels in train_loader:
             images, labels = images.to(DEVICE), labels.to(DEVICE)
@@ -97,29 +101,51 @@ def train_model(model, train_loader, val_loader, classes):
             optimizer.step()
 
             running_loss += loss.item() * images.size(0)
+            
+            # Calculate train accuracy
+            preds = outputs.argmax(1)
+            train_correct += (preds == labels).sum().item()
+            train_total += labels.size(0)
 
-        train_loss = running_loss / len(train_loader.dataset)
+        epoch_train_loss = running_loss / len(train_loader.dataset)
+        epoch_train_acc = train_correct / train_total
 
-        # ---- VALIDATION ----
+        # ---- VALIDATION PHASE ----
         model.eval()
-        correct, total = 0, 0
+        val_running_loss = 0.0
+        val_correct = 0
+        val_total = 0
 
         with torch.no_grad():
             for images, labels in val_loader:
                 images, labels = images.to(DEVICE), labels.to(DEVICE)
                 outputs = model(images)
+                
+                v_loss = criterion(outputs, labels)
+                val_running_loss += v_loss.item() * images.size(0)
+                
                 preds = outputs.argmax(1)
-                correct += (preds == labels).sum().item()
-                total += labels.size(0)
+                val_correct += (preds == labels).sum().item()
+                val_total += labels.size(0)
 
-        val_acc = correct / total
-        history['train_loss'].append(train_loss)
-        history['val_acc'].append(val_acc)
+        epoch_val_loss = val_running_loss / len(val_loader.dataset)
+        epoch_val_acc = val_correct / val_total
 
-        print(f"Epoch [{epoch+1}/{EPOCHS}] Train Loss: {train_loss:.4f} | Val Acc: {val_acc:.4f}")
+        # ✅ I-store lahat ng data bawat epoch
+        history['train_loss'].append(epoch_train_loss)
+        history['val_loss'].append(epoch_val_loss)
+        history['train_acc'].append(epoch_train_acc)
+        history['val_acc'].append(epoch_val_acc)
 
-        if val_acc > best_val_acc:
-            best_val_acc = val_acc
+        print(
+            f"Epoch [{epoch+1}/{EPOCHS}] | "
+            f"Tr. Loss: {epoch_train_loss:.4f} | Val Loss: {epoch_val_loss:.4f} | "
+            f"Tr. Acc: {epoch_train_acc:.4f} | Val Acc: {epoch_val_acc:.4f}"
+        )
+
+        # ---- SAVE BEST ----
+        if epoch_val_acc > best_val_acc:
+            best_val_acc = epoch_val_acc
             patience_counter = 0
             torch.save(model.state_dict(), model_path)
             with open(classes_path, "w") as f:
@@ -128,6 +154,7 @@ def train_model(model, train_loader, val_loader, classes):
         else:
             patience_counter += 1
 
+        # ---- EARLY STOP ----
         if patience_counter >= PATIENCE:
             print("⛔ Early stopping triggered")
             break
@@ -139,31 +166,35 @@ def train_model(model, train_loader, val_loader, classes):
 
 def plot_results(history):
     epochs = range(1, len(history['train_loss']) + 1)
-    plt.figure(figsize=(12, 5))
+    plt.figure(figsize=(15, 6))
 
+    # ✅ Plot 1: Training vs Validation Loss
     plt.subplot(1, 2, 1)
     plt.plot(epochs, history['train_loss'], 'r-o', label='Training Loss')
-    plt.title('Size Training Loss per Epoch')
+    plt.plot(epochs, history['val_loss'], 'orange', linestyle='--', label='Validation Loss')
+    plt.title('Size Training vs Validation Loss')
     plt.xlabel('Epochs')
     plt.ylabel('Loss')
     plt.grid(True)
     plt.legend()
 
+    # ✅ Plot 2: Training vs Validation Accuracy
     plt.subplot(1, 2, 2)
-    plt.plot(epochs, history['val_acc'], 'b-o', label='Validation Accuracy')
-    plt.title('Size Validation Accuracy per Epoch')
+    plt.plot(epochs, history['train_acc'], 'b-o', label='Training Accuracy')
+    plt.plot(epochs, history['val_acc'], 'cyan', linestyle='--', label='Validation Accuracy')
+    plt.title('Size Training vs Validation Accuracy')
     plt.xlabel('Epochs')
     plt.ylabel('Accuracy (%)')
     plt.grid(True)
     plt.legend()
 
     plt.tight_layout()
-    graph_path = MODELS_DIR / "size_training_results.png"
+    graph_path = MODELS_DIR / "size_training_results_full.png"
     plt.savefig(graph_path)
-    print(f"\n📊 Performance Graph saved at: {graph_path}")
+    print(f"\n📊 Performance Graph (Full) saved at: {graph_path}")
     plt.show()
 
-# ✅ BAGONG FUNCTION PARA SA CONFUSION MATRIX (SAME FORMAT)
+# ✅ CONFUSION MATRIX
 def generate_confusion_matrix(all_labels, all_preds, classes):
     cm = confusion_matrix(all_labels, all_preds)
     
@@ -214,10 +245,10 @@ def main():
 
     model = build_model(len(classes))
     
-    # Record history during training
+    # Record history with all metrics
     history = train_model(model, train_loader, val_loader, classes)
     
-    # Generate visual reports
+    # Generate full visual reports
     plot_results(history)
 
     # Load best model and perform final test

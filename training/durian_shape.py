@@ -1,7 +1,7 @@
 """
 Durian Shape Classification (EfficientNet-B3)
 Local dataset only (no Roboflow download)
-Updated with Training Visualization and Confusion Matrix
+Updated with Train vs Val Accuracy & Loss Visualization
 """
 
 import torch
@@ -14,7 +14,6 @@ import timm
 import matplotlib.pyplot as plt
 import json
 import numpy as np
-# ✅ Idinagdag para sa Confusion Matrix calculation
 from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 
 # ================= CONFIG =================
@@ -85,16 +84,22 @@ def train_model(model, train_loader, val_loader, classes):
 
     best_val_acc = 0.0
     
+    # ✅ Updated History to track all 4 metrics
     history = {
         'train_loss': [],
+        'val_loss': [],
+        'train_acc': [],
         'val_acc': []
     }
 
     best_model_path = MODELS_DIR / "durian_shape_best.pth"
 
     for epoch in range(EPOCHS):
+        # --- TRAINING PHASE ---
         model.train()
         running_loss = 0.0
+        train_correct = 0
+        train_total = 0
 
         for imgs, labels in train_loader:
             imgs, labels = imgs.to(DEVICE), labels.to(DEVICE)
@@ -106,33 +111,50 @@ def train_model(model, train_loader, val_loader, classes):
             optimizer.step()
 
             running_loss += loss.item() * imgs.size(0)
+            
+            # Calculate train accuracy
+            preds = outputs.argmax(dim=1)
+            train_correct += (preds == labels).sum().item()
+            train_total += labels.size(0)
 
-        train_loss = running_loss / len(train_loader.dataset)
+        epoch_train_loss = running_loss / len(train_loader.dataset)
+        epoch_train_acc = train_correct / train_total
 
-        # VALIDATION
+        # --- VALIDATION PHASE ---
         model.eval()
-        correct, total = 0, 0
+        val_running_loss = 0.0
+        val_correct = 0
+        val_total = 0
 
         with torch.no_grad():
             for imgs, labels in val_loader:
                 imgs, labels = imgs.to(DEVICE), labels.to(DEVICE)
                 outputs = model(imgs)
+                
+                v_loss = criterion(outputs, labels)
+                val_running_loss += v_loss.item() * imgs.size(0)
+                
                 preds = outputs.argmax(dim=1)
-                correct += (preds == labels).sum().item()
-                total += labels.size(0)
+                val_correct += (preds == labels).sum().item()
+                val_total += labels.size(0)
 
-        val_acc = correct / total
-        history['train_loss'].append(train_loss)
-        history['val_acc'].append(val_acc)
+        epoch_val_loss = val_running_loss / len(val_loader.dataset)
+        epoch_val_acc = val_correct / val_total
+        
+        # ✅ Store all metrics in history
+        history['train_loss'].append(epoch_train_loss)
+        history['val_loss'].append(epoch_val_loss)
+        history['train_acc'].append(epoch_train_acc)
+        history['val_acc'].append(epoch_val_acc)
 
         print(
             f"Epoch {epoch+1}/{EPOCHS} | "
-            f"Train Loss: {train_loss:.4f} | "
-            f"Val Acc: {val_acc:.4f}"
+            f"Tr. Loss: {epoch_train_loss:.4f} | Val Loss: {epoch_val_loss:.4f} | "
+            f"Tr. Acc: {epoch_train_acc:.4f} | Val Acc: {epoch_val_acc:.4f}"
         )
 
-        if val_acc > best_val_acc:
-            best_val_acc = val_acc
+        if epoch_val_acc > best_val_acc:
+            best_val_acc = epoch_val_acc
             torch.save(model.state_dict(), best_model_path)
             print("💾 Best model saved")
 
@@ -143,31 +165,35 @@ def train_model(model, train_loader, val_loader, classes):
 
 def plot_results(history):
     epochs = range(1, len(history['train_loss']) + 1)
-    plt.figure(figsize=(12, 5))
+    plt.figure(figsize=(15, 6))
 
+    # ✅ Plot 1: Training vs Validation Loss
     plt.subplot(1, 2, 1)
     plt.plot(epochs, history['train_loss'], 'r-o', label='Training Loss')
-    plt.title('Shape Training Loss per Epoch')
+    plt.plot(epochs, history['val_loss'], 'orange', linestyle='--', label='Validation Loss')
+    plt.title('Training vs Validation Loss')
     plt.xlabel('Epochs')
     plt.ylabel('Loss')
     plt.grid(True)
     plt.legend()
 
+    # ✅ Plot 2: Training vs Validation Accuracy
     plt.subplot(1, 2, 2)
-    plt.plot(epochs, history['val_acc'], 'b-o', label='Validation Accuracy')
-    plt.title('Shape Validation Accuracy per Epoch')
+    plt.plot(epochs, history['train_acc'], 'b-o', label='Training Accuracy')
+    plt.plot(epochs, history['val_acc'], 'cyan', linestyle='--', label='Validation Accuracy')
+    plt.title('Training vs Validation Accuracy')
     plt.xlabel('Epochs')
     plt.ylabel('Accuracy (%)')
     plt.grid(True)
     plt.legend()
 
     plt.tight_layout()
-    graph_path = MODELS_DIR / "shape_training_results.png"
+    graph_path = MODELS_DIR / "shape_training_results_full.png"
     plt.savefig(graph_path)
-    print(f"\n📊 Performance Graph saved at: {graph_path}")
+    print(f"\n📊 Performance Graph (Full) saved at: {graph_path}")
     plt.show()
 
-# ✅ BAGONG FUNCTION PARA SA CONFUSION MATRIX
+# ✅ CONFUSION MATRIX
 def generate_confusion_matrix(all_labels, all_preds, classes):
     cm = confusion_matrix(all_labels, all_preds)
     
@@ -214,17 +240,17 @@ def test_inference(model, classes, test_loader):
 
 def main():
     train_loader, val_loader, test_loader, classes = get_loaders()
-    print("📂 Classes:", classes)
+    print("📂 Classes detected:", classes)
 
     model = build_model(len(classes))
     
-    # Record history
+    # Record history with full metrics
     history = train_model(model, train_loader, val_loader, classes)
     
-    # Plot training graphs
+    # Plot training graphs (Train vs Val)
     plot_results(history)
 
-    # Load and test
+    # Load best model and test
     best_path = MODELS_DIR / "durian_shape_best.pth"
     if best_path.exists():
         model.load_state_dict(torch.load(best_path))

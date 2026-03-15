@@ -38,12 +38,53 @@ def fix_yaml_paths(yaml_path):
             yaml.dump(config, f, default_flow_style=False)
         print("🔧 data.yaml paths updated to absolute mapping.")
 
-# ✅ BAGONG FUNCTION: Confusion Matrix Generator (Strict Format Sync)
+# ✅ BAGONG FUNCTION: Model Testing Bar Graph (Blue Format)
+def plot_model_testing(results):
+    """
+    Ginagawa ang Precision, Recall, at mAP bar graph base sa image_b78499.png.
+    Kulay Blue ang mga bars.
+    """
+    print("\n📊 Generating Model Testing Bar Graph...")
+    
+    # Extract metrics mula sa YOLO validation results
+    metrics = {
+        'Precision': results.results_dict['metrics/precision(B)'],
+        'Recall': results.results_dict['metrics/recall(B)'],
+        'Average Precision (AP)': results.results_dict['metrics/mAP50(B)']
+    }
+
+    names = list(metrics.keys())
+    values = list(metrics.values())
+
+    plt.figure(figsize=(10, 7))
+    # 'royalblue' para sa professional blue look
+    bars = plt.bar(names, values, color='#3498db', width=0.5)
+
+    # Idagdag ang value labels sa taas ng bars
+    for bar in bars:
+        height = bar.get_height()
+        plt.text(bar.get_x() + bar.get_width()/2., height + 0.01,
+                 f'{height:.3f}', ha='center', va='bottom', fontsize=11, fontweight='bold')
+
+    plt.title('Model Testing Performance Metrics', fontsize=14, pad=20)
+    plt.ylabel('Score (0.0 - 1.0)', fontsize=12)
+    plt.ylim(0, 1.15) # Buffer para sa labels sa taas
+    plt.grid(axis='y', linestyle='--', alpha=0.3)
+    
+    # Label sa ilalim (bold format)
+    plt.xlabel('Model Testing', fontsize=16, fontweight='bold', labelpad=15)
+
+    test_plot_path = MODELS_DIR / "disease_model_testing.png"
+    plt.savefig(test_plot_path)
+    print(f"📈 Model Testing plot saved at: {test_plot_path}")
+    plt.show()
+
+# ✅ Confusion Matrix Generator
 def generate_confusion_matrix(model, yaml_path):
     """Extracts matrix from YOLO validation and plots in 'Blues' format"""
     print("\n📊 Generating custom Confusion Matrix...")
     
-    # ✅ FIX: Idinagdag ang 'conf=0.1' para lumabas ang detections kahit mababa ang accuracy
+    # Run validation sa test set para makuha ang data
     results = model.val(
         data=str(yaml_path.resolve()), 
         split='test', 
@@ -52,19 +93,16 @@ def generate_confusion_matrix(model, yaml_path):
         iou=0.5
     )
     
-    # YOLO confusion matrix includes 'background' class as the last index
     cm_array = results.confusion_matrix.matrix
     
     if np.sum(cm_array) == 0:
-        print("⚠️ Warning: Confusion Matrix is still zero. Check if your /test folder has images and labels.")
+        print("⚠️ Warning: Confusion Matrix is still zero.")
     
     names = list(model.names.values())
     display_labels = names + ['background']
     
     plt.figure(figsize=(10, 8))
     disp = ConfusionMatrixDisplay(confusion_matrix=cm_array, display_labels=display_labels)
-    
-    # Format sync with durian_color.py (Blues colormap)
     disp.plot(cmap=plt.cm.Blues, values_format='.2f') 
     
     plt.title('Durian Disease Model Confusion Matrix (Test)')
@@ -75,6 +113,9 @@ def generate_confusion_matrix(model, yaml_path):
     plt.savefig(cm_path)
     print(f"📉 Disease Confusion Matrix saved at: {cm_path}")
     plt.show()
+    
+    # ✅ I-return ang results para magamit sa plot_model_testing
+    return results
 
 def plot_results(run_name):
     """Binabasa ang YOLO results.csv at ginagawa ang 1x2 graph format"""
@@ -90,7 +131,6 @@ def plot_results(run_name):
         for row in reader:
             row = {k.strip(): v.strip() for k, v in row.items()}
             epochs.append(int(row['epoch']))
-            # Combined Loss including DFL (Distribution Focal Loss)
             loss = float(row['train/box_loss']) + float(row['train/cls_loss']) + float(row['train/dfl_loss'])
             train_loss.append(loss)
             val_map50.append(float(row['metrics/mAP50(B)']))
@@ -100,18 +140,12 @@ def plot_results(run_name):
     plt.subplot(1, 2, 1)
     plt.plot(epochs, train_loss, 'r-o', label='Training Loss')
     plt.title('Disease Training Loss per Epoch')
-    plt.xlabel('Epochs')
-    plt.ylabel('Loss')
-    plt.grid(True)
-    plt.legend()
+    plt.xlabel('Epochs'); plt.ylabel('Loss'); plt.grid(True); plt.legend()
 
     plt.subplot(1, 2, 2)
     plt.plot(epochs, val_map50, 'b-o', label='Validation Accuracy (mAP50)')
     plt.title('Disease mAP50 per Epoch')
-    plt.xlabel('Epochs')
-    plt.ylabel('mAP50 (0-1)')
-    plt.grid(True)
-    plt.legend()
+    plt.xlabel('Epochs'); plt.ylabel('mAP50 (0-1)'); plt.grid(True); plt.legend()
 
     plt.tight_layout()
     graph_path = MODELS_DIR / "disease_training_results.png"
@@ -145,11 +179,14 @@ def train_model(yaml_path):
         plots=True       
     )
     
-    # ✅ 1. Custom Accuracy/Loss Plot
+    # ✅ 1. Accuracy/Loss Plot
     plot_results(run_name)
     
-    # ✅ 2. Custom Confusion Matrix (Sync with others)
-    generate_confusion_matrix(model, yaml_path)
+    # ✅ 2. Confusion Matrix (at kukunin ang val object)
+    val_results = generate_confusion_matrix(model, yaml_path)
+    
+    # ✅ 3. Model Testing Bar Graph (BLUE)
+    plot_model_testing(val_results)
 
     # Copy best weights
     best_weights = RUNS_DIR / run_name / "weights" / "best.pt"
@@ -161,7 +198,6 @@ def train_model(yaml_path):
 def main():
     print(f"🌿 Durian Disease Pipeline Started at: {datetime.now()}")
     
-    # Hanapin ang YAML file sa datasets folder
     yaml_files = list(DATASET_DIR.rglob("data.yaml"))
     if yaml_files:
         train_model(yaml_files[0])
